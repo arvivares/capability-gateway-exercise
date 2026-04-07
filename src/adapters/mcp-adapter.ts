@@ -1,0 +1,124 @@
+import { Router, Request, Response } from 'express';
+import { registry } from '../core/registry';
+import { createExecutionContext, runCapability } from '../core/router';
+import { bearerAuth } from '../auth/bearer-auth';
+
+const router = Router();
+
+router.use(bearerAuth);
+
+interface JsonRpcRequest {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+interface JsonRpcResponse {
+  jsonrpc: '2.0';
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+function jsonRpcError(
+  id: string | number | null,
+  code: number,
+  message: string,
+  data?: unknown,
+): JsonRpcResponse {
+  return { jsonrpc: '2.0', id, error: { code, message, data } };
+}
+
+function jsonRpcSuccess(id: string | number | null, result: unknown): JsonRpcResponse {
+  return { jsonrpc: '2.0', id, result };
+}
+
+async function handleRpcRequest(req: Request, body: JsonRpcRequest): Promise<JsonRpcResponse> {
+  const { id, method, params } = body;
+  const rpcId = id ?? null;
+
+  switch (method) {
+    case 'initialize':
+      return jsonRpcSuccess(rpcId, {
+        protocolVersion: '2024-11-05',
+        capabilities: { tools: {} },
+        serverInfo: {
+          name: 'capability-gateway',
+          version: '1.0.0',
+        },
+      });
+
+    case 'tools/list': {
+      const tools = registry.getMcpTools();
+      return jsonRpcSuccess(rpcId, { tools });
+    }
+
+    case 'tools/call': {
+      const toolName = params?.name as string;
+      const toolArgs = (params?.arguments as Record<string, unknown>) || {};
+
+      if (!toolName) {
+        return jsonRpcError(rpcId, -32602, 'Missing "name" in params');
+      }
+
+      const context = createExecutionContext('mcp', {
+        caller_id: req.user?.id,
+        caller_name: req.user?.name,
+        permissions: req.user?.roles,
+      });
+
+      const result = await runCapability(toolName, toolArgs, context);
+
+      if (!result.success) {
+        return jsonRpcSuccess(rpcId, {
+          content: [{ type: 'text', text: JSON.stringify(result.error) }],
+          isError: true,
+        });
+      }
+
+      return jsonRpcSuccess(rpcId, {
+        content: [{ type: 'text', text: JSON.stringify(result.data) }],
+      });
+    }
+
+    case 'ping':
+      return jsonRpcSuccess(rpcId, {});
+
+    default:
+      return jsonRpcError(rpcId, -32601, `Method "${method}" not found`);
+  }
+}
+
+router.post('/', async (req: Request, res: Response) => {
+  const body = req.body as JsonRpcRequest;
+
+  if (!body.jsonrpc || body.jsonrpc !== '2.0' || !body.method) {
+    res.json(jsonRpcError(null, -32600, 'Invalid JSON-RPC 2.0 request'));
+    return;
+  }
+
+  const response = await handleRpcRequest(req, body);
+  res.json(response);
+});
+
+router.get('/', (_req: Request, res: Response) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+
+  const pingInterval = setInterval(() => {
+    res.write('event: ping\ndata: {}\n\n');
+  }, 30000);
+
+  res.write('event: open\ndata: {}\n\n');
+
+  _req.on('close', () => {
+    clearInterval(pingInterval);
+    res.end();
+  });
+});
+
+export { router as mcpAdapter };

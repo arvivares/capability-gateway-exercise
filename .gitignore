@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+.env
+*.js.map
+*.d.ts
+!jest.config.ts
+.DS_Store
