@@ -48,6 +48,9 @@ docker run -d -p 27017:27017 mongo:7
 # Seed sample data + generate a dev auth token
 npm run seed
 
+# 57 tests should pass
+npm test
+
 # Start development server
 npm run dev
 ```
