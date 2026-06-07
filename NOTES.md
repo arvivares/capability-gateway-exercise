@@ -90,6 +90,43 @@ with a minimum payload cost of `1`.
 
 This keeps the approach cheap to compute, deterministic in tests, and easy to explain in review.
 
+### Rate-Limit Block Logging
+
+When an MCP `tools/call` request exceeds the configured cost-unit budget, the gateway now emits a structured warning log before returning the JSON-RPC error response.
+
+The event is intentionally logged at the MCP adapter boundary, immediately after the rate-limit decision is made and before the `429` response is sent. This keeps the log close to the enforcement point and avoids logging blocked requests as successful capability executions.
+
+Example event shape:
+
+```json
+{
+  "level": "warn",
+  "event": "mcp_rate_limit_blocked",
+  "capability": "bookmarks_search",
+  "caller_type": "mcp",
+  "caller_id": "mcp-user",
+  "limit": 100,
+  "remaining": 4,
+  "cost": 6,
+  "reset_at": "2026-06-07T19:29:00.000Z",
+  "retry_after_seconds": 60,
+  "timestamp": "2026-06-07T19:28:59.000Z"
+}
+```
+
+These fields are meant to make blocked traffic observable without changing client behavior:
+
+| Field | Purpose |
+| --- | --- |
+| `event` | Stable identifier for dashboards and alerts. |
+| `capability` | MCP capability that was blocked. |
+| `caller_type` / `caller_id` | Caller context used to understand who exhausted the budget. |
+| `limit`, `remaining`, `cost` | Cost-unit budget state at the time of the blocked request. |
+| `reset_at`, `retry_after_seconds` | Timing data for support/debugging and alignment with response headers. |
+| `timestamp` | Time when the block was logged. |
+
+The adapter tests cover both the `429` response behavior and the warning log payload.
+
 ---
 
 ## Production Considerations
@@ -142,7 +179,7 @@ To make this production-ready, the next work should focus on replacing local pro
 - [ ] Add configuration for Redis URL, connection timeout, retry policy, and failover behavior.
 - [ ] Decide the failure mode if Redis is unavailable: fail closed for strict protection or fail open for service availability.
 - [ ] Add metrics for allowed requests, blocked requests, consumed cost units, remaining budget, and Redis errors.
-- [ ] Add logs for blocked requests with user ID, capability name, cost, remaining budget, and reset time.
+- [x] Add logs for blocked requests with user ID, capability name, cost, remaining budget, and reset time.
 - [ ] Load test representative MCP traffic to validate the selected limits and cost weights.
 - [ ] Document client behavior for `429`, `Retry-After`, and `X-RateLimit-*` headers.
 - [ ] Review whether different users, roles, or API tiers should receive different cost-unit budgets.

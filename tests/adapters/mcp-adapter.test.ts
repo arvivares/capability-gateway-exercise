@@ -98,28 +98,76 @@ describe('MCP Adapter', () => {
     });
 
     it('returns 429 when a user exceeds the cost-unit budget', async () => {
-      for (let i = 0; i < 16; i += 1) {
-        const res = await request(app)
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+
+      try {
+        for (let i = 0; i < 16; i += 1) {
+          const res = await request(app)
+            .post('/mcp')
+            .set(auth())
+            .send(
+              rpc('tools/call', { name: 'bookmarks_search', arguments: { query: 'typescript' } }),
+            );
+          expect(res.status).toBe(200);
+        }
+
+        const blocked = await request(app)
           .post('/mcp')
           .set(auth())
           .send(
             rpc('tools/call', { name: 'bookmarks_search', arguments: { query: 'typescript' } }),
           );
-        expect(res.status).toBe(200);
+
+        expect(blocked.status).toBe(429);
+        expect(blocked.body.error.code).toBe(-32000);
+        expect(blocked.body.error.message).toBe('Rate limit exceeded');
+        expect(blocked.body.error.data.limit).toBe(100);
+        expect(blocked.body.error.data.remaining).toBe(4);
+        expect(blocked.body.error.data.cost).toBe(6);
+        expect(blocked.headers['retry-after']).toBeDefined();
+      } finally {
+        warnSpy.mockRestore();
       }
+    });
 
-      const blocked = await request(app)
-        .post('/mcp')
-        .set(auth())
-        .send(rpc('tools/call', { name: 'bookmarks_search', arguments: { query: 'typescript' } }));
+    it('logs rate limit blocks with caller and cost details', async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
 
-      expect(blocked.status).toBe(429);
-      expect(blocked.body.error.code).toBe(-32000);
-      expect(blocked.body.error.message).toBe('Rate limit exceeded');
-      expect(blocked.body.error.data.limit).toBe(100);
-      expect(blocked.body.error.data.remaining).toBe(4);
-      expect(blocked.body.error.data.cost).toBe(6);
-      expect(blocked.headers['retry-after']).toBeDefined();
+      try {
+        for (let i = 0; i < 16; i += 1) {
+          await request(app)
+            .post('/mcp')
+            .set(auth())
+            .send(
+              rpc('tools/call', { name: 'bookmarks_search', arguments: { query: 'typescript' } }),
+            );
+        }
+
+        await request(app)
+          .post('/mcp')
+          .set(auth())
+          .send(
+            rpc('tools/call', { name: 'bookmarks_search', arguments: { query: 'typescript' } }),
+          );
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const event = JSON.parse(warnSpy.mock.calls[0][0] as string);
+        expect(event).toMatchObject({
+          level: 'warn',
+          event: 'mcp_rate_limit_blocked',
+          capability: 'bookmarks_search',
+          caller_type: 'mcp',
+          caller_id: 'mcp-user',
+          limit: 100,
+          remaining: 4,
+          cost: 6,
+        });
+        expect(event.reset_at).toBeDefined();
+        expect(event.retry_after_seconds).toBeGreaterThan(0);
+        expect(event.timestamp).toBeDefined();
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     it('keeps MCP rate limits isolated by authenticated user', async () => {

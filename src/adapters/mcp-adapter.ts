@@ -49,6 +49,28 @@ function setRateLimitHeaders(res: Response, decision: RateLimitDecision): void {
   }
 }
 
+function logMcpRateLimitBlocked(
+  toolName: string,
+  callerId: string,
+  decision: RateLimitDecision,
+): void {
+  console.warn(
+    JSON.stringify({
+      level: 'warn',
+      event: 'mcp_rate_limit_blocked',
+      capability: toolName,
+      caller_type: 'mcp',
+      caller_id: callerId,
+      limit: decision.limit,
+      remaining: decision.remaining,
+      cost: decision.cost,
+      reset_at: decision.resetAt.toISOString(),
+      retry_after_seconds: decision.retryAfterSeconds,
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
 export function resetMcpRateLimiter(): void {
   mcpToolCallRateLimiter.reset();
 }
@@ -94,6 +116,7 @@ async function handleRpcRequest(
       setRateLimitHeaders(res, rateLimit);
 
       if (!rateLimit.allowed) {
+        logMcpRateLimitBlocked(toolName, req.user.id, rateLimit);
         res.status(429);
         return jsonRpcError(rpcId, -32000, 'Rate limit exceeded', {
           limit: rateLimit.limit,
