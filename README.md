@@ -116,6 +116,31 @@ JSON-RPC 2.0 over HTTP. All requests go to `POST /mcp` with a Bearer token.
 }
 ```
 
+#### MCP Rate Limits
+
+MCP `tools/call` requests are rate-limited per authenticated user using cost units. More expensive tools and larger payloads consume more budget than cheap reads.
+
+Rate-limit responses include:
+
+- `X-RateLimit-Limit`
+- `X-RateLimit-Remaining`
+- `X-RateLimit-Reset`
+- `X-RateLimit-Cost`
+- `Retry-After` on blocked requests
+
+When the budget is exceeded, the gateway returns HTTP `429` with a JSON-RPC error:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+    "code": -32000,
+    "message": "Rate limit exceeded"
+  }
+}
+```
+
 ### Health
 
 `GET /health` returns `{ "status": "ok" }` (no auth required).
